@@ -29,9 +29,9 @@
   const FORMATS = {
     dashed: {
       pattern:
-        /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i,
+        /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/i,
       global:
-        /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi,
+        /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/gi,
       placeholder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
       errorHint: "请输入有效的 UUID（xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）",
       format(value) {
@@ -42,8 +42,8 @@
       },
     },
     compact: {
-      pattern: /[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}/i,
-      global: /[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}/gi,
+      pattern: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/i,
+      global: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/gi,
       placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       errorHint: "请输入有效的 UUID（32 位十六进制，不含 -）",
       format(value) {
