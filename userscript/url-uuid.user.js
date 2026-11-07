@@ -159,7 +159,8 @@
     return match ? format.format(match[0]) : null;
   }
 
-  // 提取 URL 中所有匹配的 UUID，按展示值去重，返回 [{ value, raws }]
+  // 提取 URL 中所有匹配的 UUID，按展示值去重
+  // 返回 [{ value, hits: [{ index, raw }] }]：hits 记下每次命中在 URL 里的位置
   function extractUuids(url) {
     const format = getFormat();
     if (!format.pattern) {
@@ -177,15 +178,21 @@
       if (!map.has(value)) {
         map.set(value, []);
       }
-      map.get(value).push(m[0]);
+      map.get(value).push({ index: m.index, raw: m[0] });
     }
-    return Array.from(map.entries()).map(([value, raws]) => ({ value, raws }));
+    return Array.from(map.entries()).map(([value, hits]) => ({ value, hits }));
   }
 
-  function replaceSelected(raws, newUuid) {
+  // 按命中位置替换，从后往前拼，前面的位置不会被已改动的部分顶偏
+  function replaceSelected(hits, newUuid) {
+    const sorted = [...hits].sort((a, b) => b.index - a.index);
     let result = location.href;
-    for (const raw of raws) {
-      result = result.split(raw).join(newUuid);
+    for (const { index, raw } of sorted) {
+      // 位置对不上说明 URL 已经变了，跳过这次命中，不去猜
+      if (result.slice(index, index + raw.length) !== raw) {
+        continue;
+      }
+      result = result.slice(0, index) + newUuid + result.slice(index + raw.length);
     }
     return result;
   }
@@ -617,7 +624,7 @@
       return;
     }
     // 仅替换所选 UUID 对应的原文，其余 UUID 保持不变
-    const newUrl = replaceSelected(entry.raws, newUuid);
+    const newUrl = replaceSelected(entry.hits, newUuid);
     if (newUrl === location.href) {
       setPanelStatus("无法替换 URL 中的 UUID", false);
       return;

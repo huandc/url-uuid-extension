@@ -117,7 +117,8 @@ function buildCustomFormat() {
   };
 }
 
-// 提取 URL 中所有匹配的 UUID，按展示值去重，返回 [{ value, raws }]
+// 提取 URL 中所有匹配的 UUID，按展示值去重
+// 返回 [{ value, hits: [{ index, raw }] }]：hits 记下每次命中在 URL 里的位置
 function extractUuids(url) {
   const format = getFormat();
   if (!format.pattern) {
@@ -135,9 +136,24 @@ function extractUuids(url) {
     if (!map.has(value)) {
       map.set(value, []);
     }
-    map.get(value).push(m[0]);
+    map.get(value).push({ index: m.index, raw: m[0] });
   }
-  return Array.from(map.entries()).map(([value, raws]) => ({ value, raws }));
+  return Array.from(map.entries()).map(([value, hits]) => ({ value, hits }));
+}
+
+// 按命中位置替换，只动正则真正匹配到的片段
+// 从后往前拼，前面的位置就不会被已经改过的部分顶偏
+function replaceHits(url, hits, newUuid) {
+  const sorted = [...hits].sort((a, b) => b.index - a.index);
+  let result = url;
+  for (const { index, raw } of sorted) {
+    // 位置对不上说明 URL 已经变了，跳过这次命中，不去猜
+    if (result.slice(index, index + raw.length) !== raw) {
+      continue;
+    }
+    result = result.slice(0, index) + newUuid + result.slice(index + raw.length);
+  }
+  return result;
 }
 
 // ---------- 主题 ----------
@@ -369,10 +385,7 @@ async function applyUuid() {
   }
 
   // 仅替换所选 UUID 对应的原文，其余 UUID 保持不变
-  let newUrl = currentTab.url;
-  for (const raw of entry.raws) {
-    newUrl = newUrl.split(raw).join(newUuid);
-  }
+  const newUrl = replaceHits(currentTab.url, entry.hits, newUuid);
   if (newUrl === currentTab.url) {
     setStatus("无法替换 URL 中的 UUID", "error");
     return;
