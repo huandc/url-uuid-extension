@@ -234,7 +234,10 @@ function applyFormatToUi() {
 
 function renderSettingsUi() {
   formatSelect.value = currentFormatId;
-  regexInput.value = customRegexSource;
+  // 输入过程中值本来就相等，别再写一遍，否则光标会被顶到末尾
+  if (regexInput.value !== customRegexSource) {
+    regexInput.value = customRegexSource;
+  }
   themeSelect.value = theme;
   updateRegexState();
 }
@@ -248,10 +251,48 @@ async function saveFormat(formatId) {
   await chrome.storage.sync.set({ [FORMAT_KEY]: currentFormatId });
 }
 
-async function saveRegex(source) {
-  customRegexSource = source;
-  renderSettingsUi();
-  await chrome.storage.sync.set({ [UUID_REGEX_KEY]: customRegexSource });
+// 正则设置的保存：输入时先同步更新内存里的正则并刷新列表，写盘做防抖。
+// 每敲一个字符写一次 chrome.storage.sync 很容易撞上 120 次/分的配额，
+// 撞上时 set 会静默失败（原实现没有 try/catch）。
+const REGEX_SAVE_DELAY_MS = 400;
+let regexSaveTimer = null;
+let savedRegexSource = null;
+let regexSaveFailed = false;
+let regexSaveInFlight = false;
+
+function scheduleRegexSave() {
+  if (regexSaveTimer !== null) {
+    clearTimeout(regexSaveTimer);
+  }
+  regexSaveTimer = setTimeout(flushRegexSave, REGEX_SAVE_DELAY_MS);
+}
+
+async function flushRegexSave() {
+  if (regexSaveTimer !== null) {
+    clearTimeout(regexSaveTimer);
+    regexSaveTimer = null;
+  }
+  // 直接比对内存值：与已保存内容相同就不写，也省掉「改回原值」这种无效写入
+  const source = customRegexSource;
+  if (source === savedRegexSource || regexSaveInFlight) {
+    return;
+  }
+  regexSaveInFlight = true;
+  try {
+    await chrome.storage.sync.set({ [UUID_REGEX_KEY]: source });
+    savedRegexSource = source;
+    if (regexSaveFailed) {
+      regexSaveFailed = false;
+      setStatus("正则已保存", "success");
+      setTimeout(() => setStatus(""), 1500);
+    }
+  } catch {
+    // 失败时 savedRegexSource 不动，下次输入 / 失焦 / 关窗时自然会再试一次
+    regexSaveFailed = true;
+    setStatus("正则未能写入同步存储（可能写入过于频繁），当前页面仍使用新正则", "error");
+  } finally {
+    regexSaveInFlight = false;
+  }
 }
 
 async function saveFabVisible(visible) {
@@ -276,6 +317,7 @@ async function loadSettings() {
   const fmt = data[FORMAT_KEY];
   currentFormatId = fmt === "custom" || FORMATS[fmt] ? fmt : "dashed";
   customRegexSource = data[UUID_REGEX_KEY] || "";
+  savedRegexSource = customRegexSource;
   fabVisibleToggle.checked = data[FAB_VISIBLE_KEY] !== false;
   theme = data[THEME_KEY] === "light" || data[THEME_KEY] === "dark" ? data[THEME_KEY] : "system";
   renderSettingsUi();
@@ -367,6 +409,9 @@ async function copyUuid() {
 }
 
 async function applyUuid() {
+  // 跳转 / 关闭弹窗之前，把还没写盘的正则补上（不等它，避免拖慢跳转）
+  flushRegexSave();
+
   const format = getFormat();
   const newUuid = format.format(uuidInput.value);
 
@@ -411,9 +456,21 @@ formatSelect.addEventListener("change", async () => {
   }
 });
 
-regexInput.addEventListener("input", async () => {
-  await saveRegex(regexInput.value);
+regexInput.addEventListener("input", () => {
+  // 正则立即生效（列表马上按新正则重算），只有写盘是防抖的
+  customRegexSource = regexInput.value;
+  renderSettingsUi();
+  scheduleRegexSave();
   refreshFromUrl();
+});
+
+// 失焦 / 弹窗被关掉时把还没写盘的正则补上
+regexInput.addEventListener("blur", flushRegexSave);
+window.addEventListener("pagehide", flushRegexSave);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    flushRegexSave();
+  }
 });
 
 regexInput.addEventListener("keydown", (event) => {
