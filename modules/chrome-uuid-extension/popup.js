@@ -156,6 +156,24 @@ function replaceHits(url, hits, newUuid) {
   return result;
 }
 
+// dashed 与 compact 只是展示形式不同，切格式后要能认出是同一个 UUID
+function uuidKey(value) {
+  const compact = String(value || "").replace(/-/g, "").toLowerCase();
+  return /^[0-9a-f]{32}$/.test(compact) ? compact : "";
+}
+
+// 刷新列表后尽量保留用户原来选中的那个，找不到才退回第一个
+function pickSelectedValue(list, previous) {
+  if (!previous) {
+    return null;
+  }
+  const prevKey = uuidKey(previous);
+  const hit = list.find(
+    (item) => item.value === previous || (prevKey !== "" && uuidKey(item.value) === prevKey)
+  );
+  return hit ? hit.value : null;
+}
+
 // ---------- 主题 ----------
 
 function effectiveTheme() {
@@ -354,6 +372,8 @@ function refreshFromUrl() {
   if (!currentTab?.url) {
     return;
   }
+  // 切格式 / 改正则 / SPA 换 URL 都会走到这里，先记住用户选的是哪一个
+  const previousUuid = currentUuid;
   currentUuids = extractUuids(currentTab.url);
   uuidCount.textContent = String(currentUuids.length);
 
@@ -375,7 +395,7 @@ function refreshFromUrl() {
       uuidSelect.appendChild(opt);
     });
     uuidSelect.disabled = false;
-    currentUuid = currentUuids[0].value;
+    currentUuid = pickSelectedValue(currentUuids, previousUuid) || currentUuids[0].value;
     uuidSelect.value = currentUuid;
     uuidSelect.title =
       currentUuids.length > 1
