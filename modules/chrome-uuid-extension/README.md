@@ -34,6 +34,7 @@ modules/chrome-uuid-extension/
 ├── popup.js        # 弹窗逻辑
 ├── content.js      # 页面悬浮复制按钮
 ├── content.css     # 悬浮按钮样式
+├── icons/          # 插件图标 16/32/48/128（PNG，无外部依赖生成）
 └── README.md
 ```
 
