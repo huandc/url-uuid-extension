@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         URL UUID 工具（油猴脚本）
 // @namespace    https://github.com/huandc/url-uuid-extension
-// @version      1.3.0
+// @version      1.6.0
 // @description  从当前页面 URL 中提取 UUID：悬浮按钮一键复制（可拖动、位置记忆），支持格式切换与替换后刷新
 // @author       huandC
 // @match        http://*/*
