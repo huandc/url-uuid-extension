@@ -52,6 +52,26 @@
 url-uuid-extension/
 ├── modules/
 │   └── chrome-uuid-extension/   # Chrome 插件（Manifest V3）
-└── userscript/
-    └── url-uuid.user.js         # 油猴脚本
+│       └── uuid-core.js         # UUID 核心逻辑（唯一来源）
+├── userscript/
+│   └── url-uuid.user.js         # 油猴脚本（内联同一份核心逻辑）
+└── scripts/
+    ├── check-core-sync.mjs      # 校验油猴内联的核心区与 uuid-core.js 逐字一致
+    └── test-core.mjs            # 核心逻辑的行为回归
 ```
+
+## 开发
+
+UUID 的格式正则、提取、按位置替换、选中项保持等逻辑只在
+[`modules/chrome-uuid-extension/uuid-core.js`](modules/chrome-uuid-extension/uuid-core.js)
+里写一份：插件侧由 `popup.html` / `manifest.json` 引入，油猴脚本因为只能单文件，
+用 `// #region uuid-core` 标记把同一段逐字内联。
+
+改核心逻辑：只改 `uuid-core.js`，再把 `#region uuid-core` 区整段粘进油猴脚本，然后跑
+
+```bash
+node scripts/check-core-sync.mjs   # 两段是否逐字一致、接线是否还在
+node scripts/test-core.mjs         # 提取 / 替换 / 自定义正则 / 选中项的行为回归
+```
+
+两段不一致时 `check-core-sync.mjs` 会直接报出首个差异行。

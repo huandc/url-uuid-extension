@@ -2,23 +2,11 @@ const FORMAT_KEY = "uuidFormat";
 const UUID_REGEX_KEY = "uuidRegex";
 const FAB_VISIBLE_KEY = "fabVisible";
 const FAB_POSITION_KEY = "fabPosition";
-const DRAG_THRESHOLD = 5;
 
-const FORMATS = {
-  dashed: {
-    pattern:
-      /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/i,
-    format(value) {
-      return toDashedUuid(value);
-    },
-  },
-  compact: {
-    pattern: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/i,
-    format(value) {
-      return toCompactUuid(value);
-    },
-  },
-};
+// 由 uuid-core.js 提供
+const { resolveFormat, isKnownFormatId, extractUuid } = UUIDCore;
+
+const DRAG_THRESHOLD = 5;
 
 const COPY_ICON = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
   <rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/>
@@ -39,65 +27,10 @@ let resetTimer = null;
 let lastUrl = location.href;
 let dragState = null;
 
-function getFormat() {
-  if (currentFormatId === "custom") {
-    return buildCustomFormat();
-  }
-  return FORMATS[currentFormatId] || FORMATS.dashed;
-}
-
-function toCompactUuid(value) {
-  return value.trim().replace(/-/g, "").toLowerCase();
-}
-
-function toDashedUuid(value) {
-  const compact = toCompactUuid(value);
-  if (!/^[0-9a-f]{32}$/.test(compact)) {
-    return value.trim().toLowerCase();
-  }
-  return `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`;
-}
-
-function parseRegexSource(source) {
-  const s = (source || "").trim();
-  // 兼容 /pattern/ 写法
-  if (s.length > 2 && s.startsWith("/") && s.endsWith("/")) {
-    return s.slice(1, -1);
-  }
-  return s;
-}
-
-function compileCustomPattern() {
-  const source = parseRegexSource(customRegexSource);
-  if (!source) {
-    return null;
-  }
-  try {
-    return new RegExp(source, "i");
-  } catch {
-    return null;
-  }
-}
-
-function buildCustomFormat() {
-  const pattern = compileCustomPattern();
-  return {
-    id: "custom",
-    pattern,
-    global: pattern ? new RegExp(pattern.source, "gi") : null,
-    format(value) {
-      return value.trim();
-    },
-  };
-}
-
-function extractUuid(url) {
-  const format = getFormat();
-  if (!format.pattern) {
-    return null;
-  }
-  const match = url.match(format.pattern);
-  return match ? format.format(match[0]) : null;
+// UUID 核心逻辑（格式正则、提取、替换、保留选中项）全部在 uuid-core.js，由 manifest 的
+// content_scripts.js 前置加载；这里只保留「当前格式」这一层胶水，把设置里的两个值喂给纯函数
+function currentFormat() {
+  return resolveFormat(currentFormatId, customRegexSource);
 }
 
 async function loadSettings() {
@@ -109,7 +42,7 @@ async function loadSettings() {
       [FAB_POSITION_KEY]: null,
     });
     const format = data[FORMAT_KEY];
-    currentFormatId = format === "custom" || FORMATS[format] ? format : "dashed";
+    currentFormatId = isKnownFormatId(format) ? format : "dashed";
     customRegexSource = data[UUID_REGEX_KEY] || "";
     fabVisible = data[FAB_VISIBLE_KEY] !== false;
     fabPosition = normalizePosition(data[FAB_POSITION_KEY]);
@@ -342,7 +275,7 @@ function syncFab() {
     return;
   }
 
-  const uuid = extractUuid(location.href);
+  const uuid = extractUuid(location.href, currentFormat());
   if (!uuid) {
     removeFab();
     return;
@@ -391,7 +324,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
   if (changes[FORMAT_KEY]) {
     const next = changes[FORMAT_KEY].newValue;
-    currentFormatId = next === "custom" || FORMATS[next] ? next : "dashed";
+    currentFormatId = isKnownFormatId(next) ? next : "dashed";
     shouldSync = true;
   }
 

@@ -26,12 +26,18 @@
   const DRAG_THRESHOLD = 5;
   const themeMq = window.matchMedia("(prefers-color-scheme: light)");
 
+  // #region uuid-core
+  // UUID 版本位 1-8：1-5 是标准版本，6/7/8 是后来补充的（v7 是当前时间有序的推荐版本）。
+  // 版本位 0 是保留值、只由 nil UUID 使用，而 nil 的变体位不满足 [89ab]，本来就不命中，
+  // 所以这里从 1 起而不是从 0 起。
+  // 前后各加一个「十六进制字符」边界断言：UUID 只由 hex 和 - 组成，不加边界时
+  // 38 位、33 位的十六进制串会被截出中间 32 位当成 compact UUID。用 hex 边界而不是
+  // \b：\b 把下划线当非单词字符，与数字相邻时的行为不一致。
   const FORMATS = {
     dashed: {
+      id: "dashed",
       pattern:
         /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/i,
-      global:
-        /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/gi,
       placeholder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
       errorHint: "请输入有效的 UUID（xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）",
       format(value) {
@@ -42,8 +48,8 @@
       },
     },
     compact: {
+      id: "compact",
       pattern: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/i,
-      global: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/gi,
       placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       errorHint: "请输入有效的 UUID（32 位十六进制，不含 -）",
       format(value) {
@@ -54,6 +60,153 @@
       },
     },
   };
+
+  function toCompactUuid(value) {
+    return String(value || "").trim().replace(/-/g, "").toLowerCase();
+  }
+
+  // 32 位 hex 才重排成 dashed 形式；其它文本（自定义正则匹配到的任意串）原样小写返回
+  function toDashedUuid(value) {
+    const compact = toCompactUuid(value);
+    if (!/^[0-9a-f]{32}$/.test(compact)) {
+      return String(value || "").trim().toLowerCase();
+    }
+    return `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`;
+  }
+
+  // 兼容 /pattern/ 写法：去掉首尾斜杠
+  function parseRegexSource(source) {
+    const s = String(source || "").trim();
+    if (s.length > 2 && s.startsWith("/") && s.endsWith("/")) {
+      return s.slice(1, -1);
+    }
+    return s;
+  }
+
+  // 编译失败（正则语法错误）返回 null，由调用方决定怎么提示
+  function compileCustomPattern(source) {
+    const patternSource = parseRegexSource(source);
+    if (!patternSource) {
+      return null;
+    }
+    try {
+      return new RegExp(patternSource, "i");
+    } catch {
+      return null;
+    }
+  }
+
+  function buildCustomFormat(source) {
+    const pattern = compileCustomPattern(source);
+    const hasInput = String(source || "").trim().length > 0;
+    return {
+      id: "custom",
+      pattern,
+      placeholder: "匹配自定义正则的任意文本",
+      errorHint: hasInput ? "输入内容未匹配自定义正则" : "请输入或修正正则表达式",
+      format(value) {
+        return String(value || "").trim();
+      },
+      isValid(value) {
+        return Boolean(pattern) && pattern.test(String(value || "").trim());
+      },
+    };
+  }
+
+  function isKnownFormatId(formatId) {
+    return formatId === "custom" || Object.prototype.hasOwnProperty.call(FORMATS, formatId);
+  }
+
+  // 当前生效的格式对象：自定义正则按当前输入现编译，未知 id 退回 dashed
+  function resolveFormat(formatId, customRegexSource) {
+    if (formatId === "custom") {
+      return buildCustomFormat(customRegexSource);
+    }
+    return FORMATS[formatId] || FORMATS.dashed;
+  }
+
+  // 提取 URL 中所有匹配项，按展示值去重
+  // 返回 [{ value, hits: [{ index, raw }] }]：hits 记下每次命中在 URL 里的位置
+  function extractUuids(url, format) {
+    if (!format || !format.pattern) {
+      return [];
+    }
+    const re = new RegExp(format.pattern.source, "gi");
+    const map = new Map();
+    let m;
+    while ((m = re.exec(url)) !== null) {
+      // 零宽匹配会让 lastIndex 卡住，跳过一格
+      if (m[0].length === 0) {
+        re.lastIndex += 1;
+        continue;
+      }
+      const value = format.format(m[0]);
+      if (!map.has(value)) {
+        map.set(value, []);
+      }
+      map.get(value).push({ index: m.index, raw: m[0] });
+    }
+    return Array.from(map.entries()).map(([value, hits]) => ({ value, hits }));
+  }
+
+  // 只要第一个（页内悬浮按钮用），展示形式与 extractUuids 一致
+  function extractUuid(url, format) {
+    if (!format || !format.pattern) {
+      return null;
+    }
+    const match = url.match(format.pattern);
+    return match ? format.format(match[0]) : null;
+  }
+
+  // 按命中位置替换，只动正则真正匹配到的片段
+  // 从后往前拼，前面的位置就不会被已经改过的部分顶偏
+  function replaceHits(url, hits, newUuid) {
+    const sorted = [...hits].sort((a, b) => b.index - a.index);
+    let result = url;
+    for (const { index, raw } of sorted) {
+      // 位置对不上说明 URL 已经变了，跳过这次命中，不去猜
+      if (result.slice(index, index + raw.length) !== raw) {
+        continue;
+      }
+      result = result.slice(0, index) + newUuid + result.slice(index + raw.length);
+    }
+    return result;
+  }
+
+  // dashed 与 compact 只是展示形式不同，切格式后要能认出是同一个 UUID
+  function uuidKey(value) {
+    const compact = String(value || "").replace(/-/g, "").toLowerCase();
+    return /^[0-9a-f]{32}$/.test(compact) ? compact : "";
+  }
+
+  // 刷新列表后尽量保留用户原来选中的那个，找不到才退回第一个
+  function pickSelectedValue(list, previous) {
+    if (!previous) {
+      return null;
+    }
+    const prevKey = uuidKey(previous);
+    const hit = list.find(
+      (item) => item.value === previous || (prevKey !== "" && uuidKey(item.value) === prevKey)
+    );
+    return hit ? hit.value : null;
+  }
+
+  const UUIDCore = {
+    FORMATS,
+    toCompactUuid,
+    toDashedUuid,
+    parseRegexSource,
+    compileCustomPattern,
+    buildCustomFormat,
+    isKnownFormatId,
+    resolveFormat,
+    extractUuid,
+    extractUuids,
+    replaceHits,
+    uuidKey,
+    pickSelectedValue,
+  };
+  // #endregion uuid-core
 
   const COPY_ICON = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
   <rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/>
@@ -92,127 +245,12 @@
 
   // ---------- UUID 工具 ----------
 
+  // 核心逻辑已内联为上面的 #region uuid-core 区（与 uuid-core.js 逐字一致，改一处必须同步
+  // 另一处，`node scripts/check-core-sync.mjs` 会比对）。这里只保留「当前格式」这一层胶水，
+  // 把设置里的两个值喂给那几个纯函数；下面直接调用 region 里声明的函数，UUIDCore 对象
+  // 本身只有插件侧在用。
   function getFormat() {
-    if (currentFormatId === "custom") {
-      return buildCustomFormat();
-    }
-    return FORMATS[currentFormatId] || FORMATS.dashed;
-  }
-
-  function toCompactUuid(value) {
-    return value.trim().replace(/-/g, "").toLowerCase();
-  }
-
-  function toDashedUuid(value) {
-    const compact = toCompactUuid(value);
-    if (!/^[0-9a-f]{32}$/.test(compact)) {
-      return value.trim().toLowerCase();
-    }
-    return `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`;
-  }
-
-  function parseRegexSource(source) {
-    const s = (source || "").trim();
-    // 兼容 /pattern/ 写法
-    if (s.length > 2 && s.startsWith("/") && s.endsWith("/")) {
-      return s.slice(1, -1);
-    }
-    return s;
-  }
-
-  function compileCustomPattern() {
-    const source = parseRegexSource(customRegexSource);
-    if (!source) {
-      return null;
-    }
-    try {
-      return new RegExp(source, "i");
-    } catch {
-      return null;
-    }
-  }
-
-  function buildCustomFormat() {
-    const pattern = compileCustomPattern();
-    const hasInput = customRegexSource.trim().length > 0;
-    return {
-      id: "custom",
-      pattern,
-      global: pattern ? new RegExp(pattern.source, "gi") : null,
-      placeholder: "匹配自定义正则的任意文本",
-      errorHint: hasInput ? "输入内容未匹配自定义正则" : "请输入或修正正则表达式",
-      format(value) {
-        return value.trim();
-      },
-      isValid(value) {
-        return Boolean(pattern) && pattern.test(value.trim());
-      },
-    };
-  }
-
-  function extractUuid(url) {
-    const format = getFormat();
-    if (!format.pattern) {
-      return null;
-    }
-    const match = url.match(format.pattern);
-    return match ? format.format(match[0]) : null;
-  }
-
-  // 提取 URL 中所有匹配的 UUID，按展示值去重
-  // 返回 [{ value, hits: [{ index, raw }] }]：hits 记下每次命中在 URL 里的位置
-  function extractUuids(url) {
-    const format = getFormat();
-    if (!format.pattern) {
-      return [];
-    }
-    const re = new RegExp(format.pattern.source, "gi");
-    const map = new Map();
-    let m;
-    while ((m = re.exec(url)) !== null) {
-      if (m[0].length === 0) {
-        re.lastIndex += 1;
-        continue;
-      }
-      const value = format.format(m[0]);
-      if (!map.has(value)) {
-        map.set(value, []);
-      }
-      map.get(value).push({ index: m.index, raw: m[0] });
-    }
-    return Array.from(map.entries()).map(([value, hits]) => ({ value, hits }));
-  }
-
-  // 按命中位置替换，从后往前拼，前面的位置不会被已改动的部分顶偏
-  function replaceSelected(hits, newUuid) {
-    const sorted = [...hits].sort((a, b) => b.index - a.index);
-    let result = location.href;
-    for (const { index, raw } of sorted) {
-      // 位置对不上说明 URL 已经变了，跳过这次命中，不去猜
-      if (result.slice(index, index + raw.length) !== raw) {
-        continue;
-      }
-      result = result.slice(0, index) + newUuid + result.slice(index + raw.length);
-    }
-    return result;
-  }
-
-  // dashed 与 compact 只是展示形式不同，切格式后要能认出是同一个 UUID
-  function uuidKey(value) {
-    const compact = String(value || "").replace(/-/g, "").toLowerCase();
-    return /^[0-9a-f]{32}$/.test(compact) ? compact : "";
-  }
-
-  // 刷新列表后尽量保留用户原来选中的那个，找不到才退回第一个
-  function pickSelectedValue(list, previous) {
-    if (!previous) {
-      return null;
-    }
-    const prevKey = uuidKey(previous);
-    const hit = list.find(
-      (item) => item.value === previous || (prevKey !== "" && uuidKey(item.value) === prevKey)
-    );
-    return hit ? hit.value : null;
+    return resolveFormat(currentFormatId, customRegexSource);
   }
 
   // ---------- 主题 ----------
@@ -234,7 +272,7 @@
 
   function loadSettings() {
     const format = GM_getValue(FORMAT_KEY, "dashed");
-    currentFormatId = format === "custom" || FORMATS[format] ? format : "dashed";
+    currentFormatId = isKnownFormatId(format) ? format : "dashed";
     customRegexSource = GM_getValue(UUID_REGEX_KEY, "") || "";
     fabVisible = GM_getValue(FAB_VISIBLE_KEY, true) !== false;
     const savedTheme = GM_getValue(THEME_KEY, "system");
@@ -507,7 +545,7 @@
       return;
     }
     hideMiniTrigger();
-    const uuid = extractUuid(location.href);
+    const uuid = extractUuid(location.href, getFormat());
     if (!uuid) {
       removeFab();
       return;
@@ -580,7 +618,7 @@
       panelEls.regex.value = customRegexSource;
     }
     const hasRegex = customRegexSource.trim().length > 0;
-    const regexValid = !hasRegex || Boolean(compileCustomPattern());
+    const regexValid = !hasRegex || Boolean(compileCustomPattern(customRegexSource));
     panelEls.regex.classList.toggle(
       "invalid",
       showRegex && hasRegex && !regexValid
@@ -595,7 +633,7 @@
     // 当前 UUID 下拉
     // 切格式 / 改正则 / SPA 换 URL 都会走到这里，先记住用户选的是哪一个
     const previousUuid = currentUuid;
-    currentUuids = extractUuids(location.href);
+    currentUuids = extractUuids(location.href, getFormat());
     panelEls.count.textContent = String(currentUuids.length);
     panelEls.uuidSelect.innerHTML = "";
     if (currentUuids.length === 0) {
@@ -644,7 +682,7 @@
       return;
     }
     // 仅替换所选 UUID 对应的原文，其余 UUID 保持不变
-    const newUrl = replaceSelected(entry.hits, newUuid);
+    const newUrl = replaceHits(location.href, entry.hits, newUuid);
     if (newUrl === location.href) {
       setPanelStatus("无法替换 URL 中的 UUID", false);
       return;
@@ -747,7 +785,7 @@
     panelEls.close.addEventListener("click", () => panel.classList.add("hidden"));
     panelEls.select.addEventListener("change", () => {
       const next = panelEls.select.value;
-      currentFormatId = next === "custom" || FORMATS[next] ? next : "dashed";
+      currentFormatId = isKnownFormatId(next) ? next : "dashed";
       try {
         GM_setValue(FORMAT_KEY, currentFormatId);
       } catch (e) {

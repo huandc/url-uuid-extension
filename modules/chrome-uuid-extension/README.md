@@ -29,6 +29,7 @@
 ```
 modules/chrome-uuid-extension/
 ├── manifest.json   # 插件配置（Manifest V3）
+├── uuid-core.js    # UUID 核心逻辑（三份实现共用的唯一来源）
 ├── popup.html      # 弹窗界面
 ├── popup.css       # 弹窗样式
 ├── popup.js        # 弹窗逻辑

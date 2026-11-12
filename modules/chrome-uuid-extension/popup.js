@@ -3,36 +3,15 @@ const UUID_REGEX_KEY = "uuidRegex";
 const FAB_VISIBLE_KEY = "fabVisible";
 const THEME_KEY = "theme";
 
-const FORMATS = {
-  dashed: {
-    id: "dashed",
-    pattern:
-      /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/i,
-    global:
-      /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f])/gi,
-    placeholder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-    errorHint: "请输入有效的 UUID（xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）",
-    format(value) {
-      return toDashedUuid(value);
-    },
-    isValid(value) {
-      return this.pattern.test(toDashedUuid(value));
-    },
-  },
-  compact: {
-    id: "compact",
-    pattern: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/i,
-    global: /(?<![0-9a-f])[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}(?![0-9a-f])/gi,
-    placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    errorHint: "请输入有效的 UUID（32 位十六进制，不含 -）",
-    format(value) {
-      return toCompactUuid(value);
-    },
-    isValid(value) {
-      return this.pattern.test(toCompactUuid(value));
-    },
-  },
-};
+// 由 uuid-core.js 提供
+const {
+  resolveFormat,
+  isKnownFormatId,
+  compileCustomPattern,
+  extractUuids,
+  replaceHits,
+  pickSelectedValue,
+} = UUIDCore;
 
 const formatSelect = document.getElementById("formatSelect");
 const regexRow = document.getElementById("regexRow");
@@ -59,119 +38,10 @@ let currentFormatId = "dashed";
 let customRegexSource = "";
 let theme = "system";
 
+// UUID 核心逻辑（格式正则、提取、替换、保留选中项）全部在 uuid-core.js，
+// 由 popup.html 在本文件之前引入；这里只保留「当前格式」这一层胶水
 function getFormat() {
-  if (currentFormatId === "custom") {
-    return buildCustomFormat();
-  }
-  return FORMATS[currentFormatId] || FORMATS.dashed;
-}
-
-function toCompactUuid(value) {
-  return value.trim().replace(/-/g, "").toLowerCase();
-}
-
-function toDashedUuid(value) {
-  const compact = toCompactUuid(value);
-  if (!/^[0-9a-f]{32}$/.test(compact)) {
-    return value.trim().toLowerCase();
-  }
-  return `${compact.slice(0, 8)}-${compact.slice(8, 12)}-${compact.slice(12, 16)}-${compact.slice(16, 20)}-${compact.slice(20)}`;
-}
-
-function parseRegexSource(source) {
-  const s = (source || "").trim();
-  // 兼容 /pattern/ 写法
-  if (s.length > 2 && s.startsWith("/") && s.endsWith("/")) {
-    return s.slice(1, -1);
-  }
-  return s;
-}
-
-function compileCustomPattern() {
-  const source = parseRegexSource(customRegexSource);
-  if (!source) {
-    return null;
-  }
-  try {
-    return new RegExp(source, "i");
-  } catch {
-    return null;
-  }
-}
-
-function buildCustomFormat() {
-  const pattern = compileCustomPattern();
-  const hasInput = customRegexSource.trim().length > 0;
-  return {
-    id: "custom",
-    pattern,
-    global: pattern ? new RegExp(pattern.source, "gi") : null,
-    placeholder: "匹配自定义正则的任意文本",
-    errorHint: hasInput ? "输入内容未匹配自定义正则" : "请输入或修正正则表达式",
-    format(value) {
-      return value.trim();
-    },
-    isValid(value) {
-      return Boolean(pattern) && pattern.test(value.trim());
-    },
-  };
-}
-
-// 提取 URL 中所有匹配的 UUID，按展示值去重
-// 返回 [{ value, hits: [{ index, raw }] }]：hits 记下每次命中在 URL 里的位置
-function extractUuids(url) {
-  const format = getFormat();
-  if (!format.pattern) {
-    return [];
-  }
-  const re = new RegExp(format.pattern.source, "gi");
-  const map = new Map();
-  let m;
-  while ((m = re.exec(url)) !== null) {
-    if (m[0].length === 0) {
-      re.lastIndex += 1;
-      continue;
-    }
-    const value = format.format(m[0]);
-    if (!map.has(value)) {
-      map.set(value, []);
-    }
-    map.get(value).push({ index: m.index, raw: m[0] });
-  }
-  return Array.from(map.entries()).map(([value, hits]) => ({ value, hits }));
-}
-
-// 按命中位置替换，只动正则真正匹配到的片段
-// 从后往前拼，前面的位置就不会被已经改过的部分顶偏
-function replaceHits(url, hits, newUuid) {
-  const sorted = [...hits].sort((a, b) => b.index - a.index);
-  let result = url;
-  for (const { index, raw } of sorted) {
-    // 位置对不上说明 URL 已经变了，跳过这次命中，不去猜
-    if (result.slice(index, index + raw.length) !== raw) {
-      continue;
-    }
-    result = result.slice(0, index) + newUuid + result.slice(index + raw.length);
-  }
-  return result;
-}
-
-// dashed 与 compact 只是展示形式不同，切格式后要能认出是同一个 UUID
-function uuidKey(value) {
-  const compact = String(value || "").replace(/-/g, "").toLowerCase();
-  return /^[0-9a-f]{32}$/.test(compact) ? compact : "";
-}
-
-// 刷新列表后尽量保留用户原来选中的那个，找不到才退回第一个
-function pickSelectedValue(list, previous) {
-  if (!previous) {
-    return null;
-  }
-  const prevKey = uuidKey(previous);
-  const hit = list.find(
-    (item) => item.value === previous || (prevKey !== "" && uuidKey(item.value) === prevKey)
-  );
-  return hit ? hit.value : null;
+  return resolveFormat(currentFormatId, customRegexSource);
 }
 
 // ---------- 主题 ----------
@@ -229,7 +99,7 @@ function updateRegexState() {
   const show = currentFormatId === "custom";
   regexRow.classList.toggle("hidden", !show);
   const source = customRegexSource.trim();
-  const valid = source.length === 0 || Boolean(compileCustomPattern());
+  const valid = source.length === 0 || Boolean(compileCustomPattern(customRegexSource));
   regexInput.classList.toggle("invalid", show && source.length > 0 && !valid);
   regexError.classList.toggle("hidden", !show || source.length === 0 || valid);
   regexError.textContent =
@@ -261,7 +131,7 @@ function renderSettingsUi() {
 }
 
 async function saveFormat(formatId) {
-  if (formatId !== "custom" && !FORMATS[formatId]) {
+  if (!isKnownFormatId(formatId)) {
     formatId = "dashed";
   }
   currentFormatId = formatId;
@@ -333,7 +203,7 @@ async function loadSettings() {
     [THEME_KEY]: "system",
   });
   const fmt = data[FORMAT_KEY];
-  currentFormatId = fmt === "custom" || FORMATS[fmt] ? fmt : "dashed";
+  currentFormatId = isKnownFormatId(fmt) ? fmt : "dashed";
   customRegexSource = data[UUID_REGEX_KEY] || "";
   savedRegexSource = customRegexSource;
   fabVisibleToggle.checked = data[FAB_VISIBLE_KEY] !== false;
@@ -374,7 +244,7 @@ function refreshFromUrl() {
   }
   // 切格式 / 改正则 / SPA 换 URL 都会走到这里，先记住用户选的是哪一个
   const previousUuid = currentUuid;
-  currentUuids = extractUuids(currentTab.url);
+  currentUuids = extractUuids(currentTab.url, getFormat());
   uuidCount.textContent = String(currentUuids.length);
 
   uuidSelect.innerHTML = "";
