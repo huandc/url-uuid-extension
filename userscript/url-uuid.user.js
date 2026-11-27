@@ -24,6 +24,8 @@
   const FAB_POSITION_KEY = "fabPosition";
   const THEME_KEY = "theme";
   const DRAG_THRESHOLD = 5;
+  // SPA 换 URL 的检测间隔：pushState 没法监听，只能轮询 location.href
+  const URL_POLL_INTERVAL_MS = 300;
   const themeMq = window.matchMedia("(prefers-color-scheme: light)");
 
   // #region uuid-core
@@ -859,22 +861,24 @@
       }
     };
 
-    const observer = new MutationObserver(() => {
-      if (location.href !== lastUrl) {
-        lastUrl = location.href;
-        refresh();
+    // 只用轮询 + 事件，不再挂 MutationObserver：SPA 用 pushState 换 URL 时既不触发
+    // popstate/hashchange，也不一定有 DOM 变更，观察整个 document 的 subtree 既漏又贵
+    // （每次 DOM 变化都要跑一次回调）。轮询每 300ms 只做一次字符串比较。
+    const checkUrl = () => {
+      if (document.hidden) {
+        return;
       }
-    });
-    observer.observe(document, { subtree: true, childList: true });
+      if (location.href === lastUrl) {
+        return;
+      }
+      lastUrl = location.href;
+      refresh();
+    };
 
-    window.addEventListener("popstate", () => {
-      lastUrl = location.href;
-      refresh();
-    });
-    window.addEventListener("hashchange", () => {
-      lastUrl = location.href;
-      refresh();
-    });
+    setInterval(checkUrl, URL_POLL_INTERVAL_MS);
+    window.addEventListener("popstate", checkUrl);
+    window.addEventListener("hashchange", checkUrl);
+    document.addEventListener("visibilitychange", checkUrl);
     window.addEventListener("resize", () => {
       if (!fab || !fabPosition) {
         return;
